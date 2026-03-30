@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>Galactic Light Control — PRO</title>
+   <link rel="stylesheet" href="style.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+ 
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+</head>
+<body>
+
+  <!-- ═══ HEADER ═══ -->
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="header-brand">
+        <span class="brand-icon">◈</span>
+        <div>
+          <h1 class="brand-title">GALACTIC LIGHT CONTROL</h1>
+          <p class="brand-sub">PRO DASHBOARD v1.0</p>
+        </div>
+      </div>
+      <div class="status-badge" id="statusBadge">
+        <span class="status-dot" id="statusDot"></span>
+        <span id="statusLabel">OFFLINE</span>
+      </div>
+    </div>
+    <div class="header-scanline"></div>
+  </header>
+
+  <main class="main-grid">
+
+    <!-- ═══ CONNECTION PANEL ═══ -->
+    <section class="panel connection-panel">
+      <h2 class="panel-title">
+        <span class="panel-icon">⬡</span> SYSTEM CONNECTION
+      </h2>
+
+      <div class="connection-group">
+        <label class="field-label">ESP32 IP ADDRESS</label>
+        <div class="input-row">
+          <input
+            type="text"
+            id="espIp"
+            class="glitch-input"
+            placeholder="192.168.1.100"
+            value=""
+          />
+          <button class="btn btn-connect" id="btnConnectEsp">CONNECT</button>
+        </div>
+        <p class="field-hint" id="espHint">Enter IP shown in Arduino Serial Monitor</p>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="connection-group">
+        <label class="field-label">SUPABASE PROJECT URL</label>
+        <input
+          type="text"
+          id="supabaseUrl"
+          class="glitch-input"
+          placeholder="https://xxxx.supabase.co"
+        />
+        <label class="field-label" style="margin-top:0.75rem">ANON PUBLIC KEY</label>
+        <input
+          type="password"
+          id="supabaseKey"
+          class="glitch-input"
+          placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..."
+        />
+        <button class="btn btn-db" id="btnConnectDB" style="margin-top:0.75rem;width:100%">
+          CONNECT DATABASE
+        </button>
+        <p class="field-hint" id="dbHint">Optional — enables cloud logging</p>
+      </div>
+    </section>
+
+    <!-- ═══ MAIN CONTROL ═══ -->
+    <section class="panel control-panel">
+      <h2 class="panel-title">
+        <span class="panel-icon">◉</span> LIGHT CONTROL
+      </h2>
+
+      <div class="toggle-wrapper">
+        <button class="power-btn" id="powerBtn" aria-label="Toggle LED">
+          <span class="power-ring power-ring-outer"></span>
+          <span class="power-ring power-ring-mid"></span>
+          <div class="power-core">
+            <svg class="power-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>
+              <line x1="12" y1="2" x2="12" y2="12"/>
+            </svg>
+          </div>
+        </button>
+        <p class="power-label" id="powerLabel">TAP TO POWER ON</p>
+        <div class="state-badge" id="stateBadge">OFF</div>
+      </div>
+    </section>
+
+    <!-- ═══ BLINK CONTROLS ═══ -->
+    <section class="panel blink-panel">
+      <h2 class="panel-title">
+        <span class="panel-icon">⚡</span> BLINK SETTINGS
+      </h2>
+
+      <div class="blink-grid">
+        <div class="blink-field">
+          <label class="field-label">INTERVAL (ms)</label>
+          <input type="number" id="blinkInterval" class="glitch-input" value="500" min="50" max="9999" />
+        </div>
+        <div class="blink-field">
+          <label class="field-label">DELAY (ms)</label>
+          <input type="number" id="delayValue" class="glitch-input" value="0" min="0" max="9999" />
+        </div>
+      </div>
+
+      <div class="blink-actions">
+        <button class="btn btn-blink" id="btnBlink">▶ START BLINK</button>
+        <button class="btn btn-stop" id="btnStop">■ STOP BLINK</button>
+      </div>
+
+      <button class="btn btn-delay" id="btnDelay" style="margin-top:0.5rem;width:100%">
+        SET DELAY
+      </button>
+    </section>
+
+    <!-- ═══ CHART ═══ -->
+    <section class="panel chart-panel">
+      <h2 class="panel-title">
+        <span class="panel-icon">◈</span> ACTIVITY FREQUENCY
+        <span class="chart-subtitle">LAST 15 EVENTS</span>
+      </h2>
+      <div class="chart-container">
+        <canvas id="activityChart"></canvas>
+      </div>
+    </section>
+
+    <!-- ═══ LOG TABLE ═══ -->
+    <section class="panel log-panel">
+      <div class="log-header">
+        <h2 class="panel-title" style="margin:0">
+          <span class="panel-icon">▣</span> ACTIVITY LOG
+        </h2>
+        <button class="btn btn-clear" id="btnClear">CLEAR</button>
+      </div>
+      <div class="table-wrap">
+        <table class="log-table">
+          <thead>
+            <tr>
+              <th>TIMESTAMP</th>
+              <th>ACTION</th>
+              <th>INTERVAL</th>
+              <th>DELAY</th>
+            </tr>
+          </thead>
+          <tbody id="logBody">
+            <tr class="empty-row">
+              <td colspan="4">— No activity recorded yet —</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ═══ TOAST ═══ -->
+  <div id="toast" class="toast" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
