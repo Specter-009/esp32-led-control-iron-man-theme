@@ -6,16 +6,28 @@
 'use strict';
 
 // ─────────────────────────────────────────────────────
+//  ★  CONFIGURATION — edit these values to match your setup
+// ─────────────────────────────────────────────────────
+const CONFIG = {
+  // IP address printed by ESP32 in Arduino Serial Monitor
+  ESP32_IP: '192.168.1.5',
+
+  // Supabase project credentials (Settings → API)
+  SUPABASE_URL: 'https://soqykzldzbrgroubdcnu.supabase.co',
+  SUPABASE_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvcXlremxkemJyZ3JvdWJkY251Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ4NzQ4MTQsImV4cCI6MjA5MDQ1MDgxNH0.c5xvruvCAnLQxe_dGj7MklyZ8m9oS59GuY55ENGqYFk',
+};
+
+// ─────────────────────────────────────────────────────
 //  1. STATE
 // ─────────────────────────────────────────────────────
 const state = {
-  espIp:       '',
+  espIp: CONFIG.ESP32_IP,
   espConnected: false,
-  supabaseUrl: '',
-  supabaseKey: '',
+  supabaseUrl: CONFIG.SUPABASE_URL,
+  supabaseKey: CONFIG.SUPABASE_KEY,
   dbConnected: false,
 
-  ledState:    false,   // true = ON
+  ledState: false,   // true = ON
   blinkActive: false,
 
   logs: [],  // local log entries
@@ -27,33 +39,24 @@ const state = {
 const $ = id => document.getElementById(id);
 
 const els = {
-  espIp:       $('espIp'),
-  btnConnectEsp: $('btnConnectEsp'),
-  espHint:     $('espHint'),
-
-  supabaseUrl: $('supabaseUrl'),
-  supabaseKey: $('supabaseKey'),
-  btnConnectDB: $('btnConnectDB'),
-  dbHint:      $('dbHint'),
-
   statusBadge: $('statusBadge'),
-  statusDot:   $('statusDot'),
+  statusDot: $('statusDot'),
   statusLabel: $('statusLabel'),
 
-  powerBtn:    $('powerBtn'),
-  powerLabel:  $('powerLabel'),
-  stateBadge:  $('stateBadge'),
+  powerBtn: $('powerBtn'),
+  powerLabel: $('powerLabel'),
+  stateBadge: $('stateBadge'),
 
   blinkInterval: $('blinkInterval'),
-  delayValue:  $('delayValue'),
-  btnBlink:    $('btnBlink'),
-  btnStop:     $('btnStop'),
-  btnDelay:    $('btnDelay'),
+  delayValue: $('delayValue'),
+  btnBlink: $('btnBlink'),
+  btnStop: $('btnStop'),
+  btnDelay: $('btnDelay'),
 
-  logBody:     $('logBody'),
-  btnClear:    $('btnClear'),
+  logBody: $('logBody'),
+  btnClear: $('btnClear'),
 
-  toast:       $('toast'),
+  toast: $('toast'),
 };
 
 // ─────────────────────────────────────────────────────
@@ -84,35 +87,20 @@ async function espFetch(path) {
   return res.json();
 }
 
-async function connectEsp() {
-  const ip = els.espIp.value.trim();
-  if (!ip) { showToast('Enter an IP address', 'error'); return; }
-
-  els.btnConnectEsp.textContent = 'CONNECTING…';
-  els.btnConnectEsp.disabled = true;
-
+async function autoConnectEsp() {
+  setStatusLabel('CONNECTING…');
   try {
-    state.espIp = ip;
     const data = await espFetch('/status');
     state.espConnected = true;
     state.ledState = data.state === 'ON';
     state.blinkActive = data.blink === true;
-
-    // Sync UI
     updateLedUI();
     setConnectionStatus(true);
-    els.espHint.textContent = `Connected — IP: ${ip}`;
-    els.btnConnectEsp.textContent = 'RECONNECT';
-    showToast('ESP32 connected', 'success');
+    showToast(`ESP32 connected — ${state.espIp}`, 'success');
   } catch (e) {
-    state.espIp = '';
     state.espConnected = false;
     setConnectionStatus(false);
-    els.espHint.textContent = 'Connection failed — check IP & Wi-Fi';
-    els.btnConnectEsp.textContent = 'CONNECT';
-    showToast('Cannot reach ESP32', 'error');
-  } finally {
-    els.btnConnectEsp.disabled = false;
+    showToast('Cannot reach ESP32 — check IP in app.js', 'error');
   }
 }
 
@@ -188,6 +176,10 @@ function setConnectionStatus(connected) {
   }
 }
 
+function setStatusLabel(text) {
+  els.statusLabel.textContent = text;
+}
+
 function updateLedUI() {
   const on = state.ledState;
   const blink = state.blinkActive;
@@ -219,44 +211,27 @@ function updateLedUI() {
 //  7. SUPABASE
 // ─────────────────────────────────────────────────────
 
-async function connectDB() {
-  const url = els.supabaseUrl.value.trim();
-  const key = els.supabaseKey.value.trim();
-
-  if (!url || !key) {
-    showToast('Enter Supabase URL and key', 'error'); return;
+async function autoConnectDB() {
+  if (!state.supabaseUrl || !state.supabaseKey ||
+    state.supabaseUrl.includes('YOUR_PROJECT') ||
+    state.supabaseKey.includes('YOUR_ANON')) {
+    console.warn('[Supabase] Credentials not configured in CONFIG block.');
+    return;
   }
-
-  els.btnConnectDB.textContent = 'TESTING…';
-  els.btnConnectDB.disabled = true;
-
   try {
-    // Ping the table with a simple select
-    const res = await fetch(`${url}/rest/v1/light_logs?select=id&limit=1`, {
+    const res = await fetch(`${state.supabaseUrl}/rest/v1/light_logs?select=id&limit=1`, {
       headers: {
-        'apikey': key,
-        'Authorization': `Bearer ${key}`,
+        'apikey': state.supabaseKey,
+        'Authorization': `Bearer ${state.supabaseKey}`,
       },
       signal: AbortSignal.timeout(5000),
     });
-
     if (!res.ok) throw new Error(`Status ${res.status}`);
-
-    state.supabaseUrl = url;
-    state.supabaseKey = key;
     state.dbConnected = true;
-
-    els.btnConnectDB.textContent = 'DATABASE LINKED';
-    els.btnConnectDB.className = 'btn btn-db connected';
-    els.dbHint.textContent = 'Cloud logging active';
-    showToast('Supabase connected', 'success');
+    showToast('Supabase cloud logging active', 'success');
   } catch (e) {
     state.dbConnected = false;
-    els.dbHint.textContent = 'Connection failed — check URL & key';
-    els.btnConnectDB.textContent = 'CONNECT DATABASE';
-    showToast('Supabase connection failed', 'error');
-  } finally {
-    els.btnConnectDB.disabled = false;
+    console.warn('[Supabase] Auto-connect failed:', e.message);
   }
 }
 
@@ -272,10 +247,10 @@ async function insertLog(entry) {
         'Prefer': 'return=minimal',
       },
       body: JSON.stringify({
-        action:    entry.action,
-        state:     entry.ledState,
-        interval:  entry.interval,
-        delay:     entry.delay,
+        action: entry.action,
+        state: entry.ledState,
+        interval: entry.interval,
+        delay: entry.delay,
       }),
     });
   } catch (e) {
@@ -342,10 +317,10 @@ function formatTime(date) {
 
 function actionClass(action) {
   const a = action.toUpperCase();
-  if (a.startsWith('ON'))     return 'action-on';
-  if (a.startsWith('OFF'))    return 'action-off';
-  if (a.startsWith('BLINK'))  return 'action-blink';
-  if (a.startsWith('STOP'))   return 'action-stop';
+  if (a.startsWith('ON')) return 'action-on';
+  if (a.startsWith('OFF')) return 'action-off';
+  if (a.startsWith('BLINK')) return 'action-blink';
+  if (a.startsWith('STOP')) return 'action-stop';
   if (a.startsWith('TOGGLE')) return 'action-toggle';
   return 'action-off';
 }
@@ -359,23 +334,24 @@ let activityChart = null;
 function initChart() {
   const ctx = document.getElementById('activityChart').getContext('2d');
 
-  const style = getComputedStyle(document.documentElement);
-  const blue = style.getPropertyValue('--blue').trim() || '#00d4ff';
-  const blueDim = style.getPropertyValue('--blue-dim').trim() || '#0099cc';
-  const textDim = style.getPropertyValue('--text-dim').trim() || '#5a7a99';
-  const bg3 = style.getPropertyValue('--bg3').trim() || '#0f1a2e';
+  // Iron Man palette constants
+  const arc     = '#00d4ff';
+  const gold    = '#c8912a';
+  const textDim = '#7a5a5a';
+  const bgDark  = '#0a0204';
+  const gridLine = 'rgba(200,145,42,0.08)';
 
   activityChart = new Chart(ctx, {
     type: 'bar',
     data: {
       labels: [],
       datasets: [{
-        label: 'Actions',
+        label: 'Commands',
         data: [],
-        backgroundColor: 'rgba(0,212,255,0.18)',
-        borderColor: blue,
+        backgroundColor: 'rgba(200,145,42,0.18)',
+        borderColor: gold,
         borderWidth: 1.5,
-        borderRadius: 3,
+        borderRadius: 4,
         borderSkipped: false,
       }]
     },
@@ -386,16 +362,18 @@ function initChart() {
       plugins: {
         legend: { display: false },
         tooltip: {
-          backgroundColor: '#0b1220',
-          borderColor: '#1a3050',
+          backgroundColor: 'rgba(8,2,4,0.97)',
+          borderColor: 'rgba(200,145,42,0.3)',
           borderWidth: 1,
-          titleColor: blue,
+          titleColor: gold,
           bodyColor: textDim,
+          padding: 10,
+          cornerRadius: 4,
           titleFont: { family: 'Orbitron', size: 10 },
           bodyFont: { family: 'Share Tech Mono', size: 11 },
           callbacks: {
             title: items => items[0].label,
-            label: item => ` Count: ${item.raw}`,
+            label: item => ` Event: ${item.raw}`,
           }
         },
       },
@@ -406,7 +384,7 @@ function initChart() {
             font: { family: 'Share Tech Mono', size: 9 },
             maxRotation: 35,
           },
-          grid: { color: 'rgba(26,48,80,0.4)' },
+          grid: { color: gridLine },
         },
         y: {
           beginAtZero: true,
@@ -416,7 +394,7 @@ function initChart() {
             stepSize: 1,
             precision: 0,
           },
-          grid: { color: 'rgba(26,48,80,0.4)' },
+          grid: { color: gridLine },
         }
       }
     }
@@ -444,14 +422,14 @@ function updateChart() {
   // One bar per entry (frequency can be read from height)
   const data = slice.map(() => 1);
 
-  // Color bars by action type
+  // Iron Man color map
   const colorMap = {
     'ON':     'rgba(0,212,255,0.55)',
-    'OFF':    'rgba(90,122,153,0.35)',
-    'BLINK':  'rgba(255,224,64,0.45)',
-    'STOP':   'rgba(255,48,96,0.45)',
-    'TOGGLE': 'rgba(0,255,157,0.4)',
-    'DELAY':  'rgba(150,100,255,0.35)',
+    'OFF':    'rgba(80,50,50,0.35)',
+    'BLINK':  'rgba(200,145,42,0.5)',
+    'STOP':   'rgba(232,25,44,0.45)',
+    'TOGGLE': 'rgba(125,255,176,0.4)',
+    'DELAY':  'rgba(200,145,42,0.3)',
   };
 
   const bgColors = slice.map(e => {
@@ -476,19 +454,11 @@ function updateChart() {
 // ─────────────────────────────────────────────────────
 
 function bindEvents() {
-  els.btnConnectEsp.addEventListener('click', connectEsp);
-  els.btnConnectDB.addEventListener('click', connectDB);
-
   els.powerBtn.addEventListener('click', toggleLed);
   els.btnBlink.addEventListener('click', startBlink);
   els.btnStop.addEventListener('click', stopBlink);
   els.btnDelay.addEventListener('click', setDelay);
   els.btnClear.addEventListener('click', clearLogs);
-
-  // Allow pressing Enter in the IP field to connect
-  els.espIp.addEventListener('keydown', e => {
-    if (e.key === 'Enter') connectEsp();
-  });
 }
 
 // ─────────────────────────────────────────────────────
@@ -499,6 +469,10 @@ document.addEventListener('DOMContentLoaded', () => {
   initChart();
   bindEvents();
   renderLog();
+
+  // Auto-connect to ESP32 and Supabase using embedded credentials
+  autoConnectEsp();
+  autoConnectDB();
 
   // Periodic status sync every 8s when connected
   setInterval(async () => {
