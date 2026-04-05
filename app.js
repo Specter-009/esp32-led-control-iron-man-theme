@@ -88,7 +88,6 @@ async function espFetch(path) {
 }
 
 async function autoConnectEsp() {
-  setStatusLabel('CONNECTING…');
   try {
     const data = await espFetch('/status');
     state.espConnected = true;
@@ -96,27 +95,31 @@ async function autoConnectEsp() {
     state.blinkActive = data.blink === true;
     updateLedUI();
     setConnectionStatus(true);
-    showToast(`ESP32 connected — ${state.espIp}`, 'success');
+    showToast(`ESP32 connected`, 'success');
   } catch (e) {
     state.espConnected = false;
     setConnectionStatus(false);
-    showToast('Cannot reach ESP32 — check IP in app.js', 'error');
   }
 }
 
-// Generic ESP action helper
-async function espAction(path, action, extra = {}) {
-  try {
-    const data = await espFetch(path);
-    state.ledState = data.state === 'ON';
-    updateLedUI();
-    addLog(action, data.interval ?? null, data.delay ?? null);
-  } catch (e) {
-    showToast('ESP32 unreachable', 'error');
-    setConnectionStatus(false);
-    state.espConnected = false;
-    // Still log locally so user sees the attempted action
-    addLog(action + ' [OFFLINE]', null, null);
+// Generic action helper - non-blocking
+async function applyAction(path, action, overrideState) {
+  // Optimistic UI & state update
+  Object.assign(state, overrideState);
+  updateLedUI();
+  
+  // Log to Supabase immediately
+  const interval = action === 'BLINK' ? (parseInt(els.blinkInterval.value) || 500) : null;
+  const delay = action === 'DELAY' ? (parseInt(els.delayValue.value) || 0) : null;
+  addLog(action, interval, delay);
+
+  // Attempt ESP send if IP exists, suppress errors
+  if (state.espIp) {
+    espFetch(path).then(data => {
+      setConnectionStatus(true);
+    }).catch(() => {
+      setConnectionStatus(false);
+    });
   }
 }
 
@@ -124,40 +127,23 @@ async function espAction(path, action, extra = {}) {
 //  5. LED ACTIONS
 // ─────────────────────────────────────────────────────
 
-async function toggleLed() {
-  if (!state.espConnected) {
-    showToast('Connect ESP32 first', 'error'); return;
-  }
-  const action = state.ledState ? 'OFF' : 'ON';
-  state.blinkActive = false;
-  await espAction(state.ledState ? '/off' : '/on', action);
+function toggleLed() {
+  const nextState = !state.ledState;
+  applyAction(nextState ? '/on' : '/off', nextState ? 'ON' : 'OFF', { ledState: nextState, blinkActive: false });
 }
 
-async function startBlink() {
-  if (!state.espConnected) {
-    showToast('Connect ESP32 first', 'error'); return;
-  }
+function startBlink() {
   const interval = parseInt(els.blinkInterval.value) || 500;
-  state.blinkActive = true;
-  await espAction(`/blink?interval=${interval}`, 'BLINK');
-  updateLedUI();
+  applyAction(`/blink?interval=${interval}`, 'BLINK', { blinkActive: true });
 }
 
-async function stopBlink() {
-  if (!state.espConnected) {
-    showToast('Connect ESP32 first', 'error'); return;
-  }
-  state.blinkActive = false;
-  await espAction('/stop', 'STOP');
-  updateLedUI();
+function stopBlink() {
+  applyAction('/stop', 'STOP', { blinkActive: false, ledState: false });
 }
 
-async function setDelay() {
-  if (!state.espConnected) {
-    showToast('Connect ESP32 first', 'error'); return;
-  }
-  const delay = parseInt(els.delayValue.value) ?? 0;
-  await espAction(`/set-delay?value=${delay}`, 'DELAY');
+function setDelay() {
+  const delay = parseInt(els.delayValue.value) || 0;
+  applyAction(`/set-delay?value=${delay}`, 'DELAY', {});
   showToast(`Delay set to ${delay}ms`, 'success');
 }
 
@@ -476,19 +462,19 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Periodic status sync every 8s when connected
   setInterval(async () => {
-    if (!state.espConnected) return;
+    if (!state.espIp) return;
     try {
       const data = await espFetch('/status');
       const prevLed = state.ledState;
       const prevBlink = state.blinkActive;
       state.ledState = data.state === 'ON';
       state.blinkActive = data.blink === true;
-      // Only refresh UI if something changed (avoid flicker)
       if (prevLed !== state.ledState || prevBlink !== state.blinkActive) {
         updateLedUI();
       }
+      setConnectionStatus(true);
     } catch {
-      // silently swallow — handled on next user action
+      setConnectionStatus(false);
     }
   }, 8000);
 });

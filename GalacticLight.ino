@@ -14,10 +14,15 @@
 
 #include <WiFi.h>
 #include <WebServer.h>
+#include <HTTPClient.h>
 
 // ── Wi-Fi Credentials ────────────────────────────────
 const char* SSID     = "YOUR_WIFI_SSID";
 const char* PASSWORD = "YOUR_WIFI_PASSWORD";
+
+// ── Supabase Credentials ─────────────────────────────
+const char* SUPABASE_URL = "https://soqykzldzbrgroubdcnu.supabase.co";
+const char* SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvcXlremxkemJyZ3JvdWJkY251Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ4NzQ4MTQsImV4cCI6MjA5MDQ1MDgxNH0.c5xvruvCAnLQxe_dGj7MklyZ8m9oS59GuY55ENGqYFk";
 
 // ── Hardware ─────────────────────────────────────────
 const int LED_PIN = 2;   // Built-in LED on most ESP32 boards
@@ -61,6 +66,31 @@ String buildStatus() {
   return json;
 }
 
+/** Log action to Supabase */
+void logToSupabase(String action) {
+  if (WiFi.status() == WL_CONNECTED) {
+    HTTPClient http;
+    http.begin(String(SUPABASE_URL) + "/rest/v1/light_logs");
+    http.addHeader("apikey", SUPABASE_KEY);
+    http.addHeader("Authorization", String("Bearer ") + SUPABASE_KEY);
+    http.addHeader("Content-Type", "application/json");
+    http.addHeader("Prefer", "return=minimal");
+
+    String json = "{\"action\":\"" + action + "\",";
+    json += "\"state\":\"" + String(ledState ? "ON" : "OFF") + "\",";
+    json += "\"interval\":" + (blinkMode ? String(blinkInterval) : "null") + ",";
+    json += "\"delay\":" + String(delayValue) + "}";
+
+    int code = http.POST(json);
+    if (code > 0) {
+      Serial.println("[Supabase] Logged: " + action + " (HTTP " + String(code) + ")");
+    } else {
+      Serial.println("[Supabase] Error: " + http.errorToString(code));
+    }
+    http.end();
+  }
+}
+
 // ─────────────────────────────────────────────────────
 //  ROUTE HANDLERS
 // ─────────────────────────────────────────────────────
@@ -78,6 +108,7 @@ void handleOn() {
   setCORSHeaders();
   server.send(200, "application/json", buildStatus());
   Serial.println("[API] LED turned ON");
+  logToSupabase("ON");
 }
 
 /** GET /off — Turn LED OFF, exit blink mode */
@@ -87,6 +118,7 @@ void handleOff() {
   setCORSHeaders();
   server.send(200, "application/json", buildStatus());
   Serial.println("[API] LED turned OFF");
+  logToSupabase("OFF");
 }
 
 /** GET /toggle — Toggle LED, exit blink mode */
@@ -96,6 +128,7 @@ void handleToggle() {
   setCORSHeaders();
   server.send(200, "application/json", buildStatus());
   Serial.println("[API] LED toggled -> " + String(ledState ? "ON" : "OFF"));
+  logToSupabase("TOGGLE");
 }
 
 /** GET /status — Return current state (no change) */
@@ -115,6 +148,7 @@ void handleBlink() {
   setCORSHeaders();
   server.send(200, "application/json", buildStatus());
   Serial.println("[API] Blink started, interval=" + String(blinkInterval) + "ms");
+  logToSupabase("BLINK");
 }
 
 /** GET /stop — Stop blinking, turn LED OFF */
@@ -124,6 +158,7 @@ void handleStop() {
   setCORSHeaders();
   server.send(200, "application/json", buildStatus());
   Serial.println("[API] Blink stopped");
+  logToSupabase("STOP");
 }
 
 /** GET /set-delay?value=200 — Set extra delay between blink toggles */
@@ -135,6 +170,7 @@ void handleSetDelay() {
   setCORSHeaders();
   server.send(200, "application/json", buildStatus());
   Serial.println("[API] Delay set to " + String(delayValue) + "ms");
+  logToSupabase("DELAY");
 }
 
 /** Catch-all 404 */
