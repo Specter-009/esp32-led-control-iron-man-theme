@@ -91,12 +91,12 @@ Upload the 3 files to any static hosting service:
 
 ## PART 3 — CONNECT THE DASHBOARD
 
-1. Open the dashboard in your browser
-2. In the **SYSTEM CONNECTION** panel:
-   - Enter your ESP32 IP (from Serial Monitor)
-   - Click **CONNECT**
-3. If successful, the header badge turns green: **ONLINE**
-4. The power button becomes active — tap to turn the LED on/off
+1. Open the dashboard in your browser.
+2. The system now uses **Cloud Relay** via Supabase.
+   - You no longer need to enter an IP address.
+   - Ensure your Supabase URL and Key are correct in `app.js` and `GalacticLight.ino`.
+3. If successful, the header badge turns green: **CLOUD LINKED**.
+4. The power button becomes active — tap to turn the LED on/off. Commands will reach the ESP32 within 1–2 seconds.
 
 ---
 
@@ -160,13 +160,10 @@ http://192.168.1.XXX/blink?interval=300
 
 | Problem | Solution |
 |---|---|
-| Can't upload firmware | Check USB cable, try a different port, hold BOOT button while uploading |
-| Serial Monitor shows garbage | Set baud rate to exactly 115200 |
-| ESP32 won't connect to Wi-Fi | Double-check SSID/password, ensure 2.4 GHz network |
-| Dashboard shows OFFLINE | Confirm IP is correct, both devices on same network |
-| Blink doesn't work | Check interval > 50 ms, click STOP before starting new blink |
-| Supabase insert fails | Verify RLS policies were created, check anon key is correct |
-| Mixed content error | Serve dashboard over HTTP (not HTTPS) when using local ESP32 |
+| Light doesn't respond | Check Serial Monitor. Ensure it says "[Cloud] Initialized". Check Wi-Fi connection. |
+| Dashboard says LINK ERROR | Verify your Supabase URL and Key in `app.js`. |
+| Delay in response | Cloud Relay has a 1-2 second latency. This is normal. |
+| SQL Error | Ensure you ran the updated `supabase_schema.sql` to create the `control_state` table. |
 
 ---
 
@@ -174,11 +171,11 @@ http://192.168.1.XXX/blink?interval=300
 
 ```
 GalacticLight/
-├── GalacticLight.ino      ← Upload to ESP32
+├── GalacticLight.ino      ← Upload to ESP32 (Requires ArduinoJson library)
 ├── index.html             ← Dashboard UI
 ├── style.css              ← Styles
 ├── app.js                 ← JavaScript logic
-├── supabase_schema.sql    ← Run once in Supabase SQL Editor
+├── supabase_schema.sql    ← Run in Supabase SQL Editor
 └── SETUP_GUIDE.md         ← This file
 ```
 

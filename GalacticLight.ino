@@ -13,22 +13,24 @@
  */
 
 #include <WiFi.h>
-#include <WebServer.h>
 #include <HTTPClient.h>
+#include <ArduinoJson.h> // Need to install this in Arduino IDE
 
 // ── Wi-Fi Credentials ────────────────────────────────
-const char* SSID     = "YOUR_WIFI_SSID";
-const char* PASSWORD = "YOUR_WIFI_PASSWORD";
+const char* SSID     = "505";
+const char* PASSWORD = "00specter9";
 
 // ── Supabase Credentials ─────────────────────────────
 const char* SUPABASE_URL = "https://soqykzldzbrgroubdcnu.supabase.co";
 const char* SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvcXlremxkemJyZ3JvdWJkY251Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ4NzQ4MTQsImV4cCI6MjA5MDQ1MDgxNH0.c5xvruvCAnLQxe_dGj7MklyZ8m9oS59GuY55ENGqYFk";
 
 // ── Hardware ─────────────────────────────────────────
-const int LED_PIN = 2;   // Built-in LED on most ESP32 boards
+const int LED_PIN      = 2;     // Built-in LED on most ESP32 boards
+const bool LED_INVERT  = false; // Set to true if LED turns ON when pin is LOW (Active Low)
 
-// ── Server ───────────────────────────────────────────
-WebServer server(80);
+// ── Polling ──────────────────────────────────────────
+unsigned long lastPollTime = 0;
+const unsigned long POLL_INTERVAL = 2000; // ms between cloud checks
 
 // ── State ────────────────────────────────────────────
 bool ledState       = false;   // Current LED physical state
@@ -44,29 +46,12 @@ unsigned long lastToggleTime = 0;   // last millis() blink toggle
 /** Apply LED state to hardware */
 void applyLED(bool state) {
   ledState = state;
-  digitalWrite(LED_PIN, state ? HIGH : LOW);
+  // Apply inversion logic if necessary
+  bool physicalState = LED_INVERT ? !state : state;
+  digitalWrite(LED_PIN, physicalState ? HIGH : LOW);
 }
 
-/** Add CORS + JSON headers to every response */
-void setCORSHeaders() {
-  server.sendHeader("Access-Control-Allow-Origin", "*");
-  server.sendHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
-  server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
-  server.sendHeader("Content-Type", "application/json");
-}
-
-/** Build a standard JSON status response */
-String buildStatus() {
-  String json = "{";
-  json += "\"state\":\"" + String(ledState ? "ON" : "OFF") + "\",";
-  json += "\"blink\":" + String(blinkMode ? "true" : "false") + ",";
-  json += "\"interval\":" + String(blinkInterval) + ",";
-  json += "\"delay\":" + String(delayValue);
-  json += "}";
-  return json;
-}
-
-/** Log action to Supabase */
+/** Log action to Supabase (Mission Log) */
 void logToSupabase(String action) {
   if (WiFi.status() == WL_CONNECTED) {
     HTTPClient http;
@@ -74,110 +59,75 @@ void logToSupabase(String action) {
     http.addHeader("apikey", SUPABASE_KEY);
     http.addHeader("Authorization", String("Bearer ") + SUPABASE_KEY);
     http.addHeader("Content-Type", "application/json");
-    http.addHeader("Prefer", "return=minimal");
 
     String json = "{\"action\":\"" + action + "\",";
     json += "\"state\":\"" + String(ledState ? "ON" : "OFF") + "\",";
     json += "\"interval\":" + (blinkMode ? String(blinkInterval) : "null") + ",";
     json += "\"delay\":" + String(delayValue) + "}";
 
-    int code = http.POST(json);
-    if (code > 0) {
-      Serial.println("[Supabase] Logged: " + action + " (HTTP " + String(code) + ")");
-    } else {
-      Serial.println("[Supabase] Error: " + http.errorToString(code));
-    }
+    http.POST(json);
     http.end();
   }
 }
 
-// ─────────────────────────────────────────────────────
-//  ROUTE HANDLERS
-// ─────────────────────────────────────────────────────
+/** 
+ * Fetch target state from Supabase Cloud
+ */
+void syncWithSupabase() {
+  if (WiFi.status() != WL_CONNECTED) return;
 
-/** OPTIONS preflight for CORS */
-void handleOptions() {
-  setCORSHeaders();
-  server.send(204, "text/plain", "");
-}
+  HTTPClient http;
+  // Fetch id=1 from control_state
+  String url = String(SUPABASE_URL) + "/rest/v1/control_state?id=eq.1&select=state,interval,delay";
+  http.begin(url);
+  http.addHeader("apikey", SUPABASE_KEY);
+  http.addHeader("Authorization", String("Bearer ") + SUPABASE_KEY);
 
-/** GET /on — Turn LED ON, exit blink mode */
-void handleOn() {
-  blinkMode = false;
-  applyLED(true);
-  setCORSHeaders();
-  server.send(200, "application/json", buildStatus());
-  Serial.println("[API] LED turned ON");
-  logToSupabase("ON");
-}
+  int httpCode = http.GET();
+  if (httpCode == 200) {
+    String payload = http.getString();
+    
+    // Parse JSON array [ { ... } ]
+    DynamicJsonDocument doc(512);
+    deserializeJson(doc, payload);
+    
+    if (doc.size() > 0) {
+      String targetState = doc[0]["state"];
+      long targetInterval = doc[0]["interval"];
+      long targetDelay = doc[0]["delay"];
 
-/** GET /off — Turn LED OFF, exit blink mode */
-void handleOff() {
-  blinkMode = false;
-  applyLED(false);
-  setCORSHeaders();
-  server.send(200, "application/json", buildStatus());
-  Serial.println("[API] LED turned OFF");
-  logToSupabase("OFF");
-}
+      // Update local timing values
+      if (targetInterval > 0) blinkInterval = targetInterval;
+      delayValue = targetDelay;
 
-/** GET /toggle — Toggle LED, exit blink mode */
-void handleToggle() {
-  blinkMode = false;
-  applyLED(!ledState);
-  setCORSHeaders();
-  server.send(200, "application/json", buildStatus());
-  Serial.println("[API] LED toggled -> " + String(ledState ? "ON" : "OFF"));
-  logToSupabase("TOGGLE");
-}
-
-/** GET /status — Return current state (no change) */
-void handleStatus() {
-  setCORSHeaders();
-  server.send(200, "application/json", buildStatus());
-}
-
-/** GET /blink?interval=500 — Start blink mode */
-void handleBlink() {
-  if (server.hasArg("interval")) {
-    long val = server.arg("interval").toInt();
-    if (val > 0) blinkInterval = (unsigned long)val;
+      // Handle State Changes
+      if (targetState == "ON") {
+        if (blinkMode || !ledState) {
+          blinkMode = false;
+          applyLED(true);
+          Serial.println("[Cloud] State -> ON");
+        }
+      } 
+      else if (targetState == "OFF" || targetState == "STOP") {
+        if (blinkMode || ledState) {
+          blinkMode = false;
+          applyLED(false);
+          Serial.println("[Cloud] State -> OFF");
+        }
+      }
+      else if (targetState == "BLINK") {
+        if (!blinkMode) {
+          blinkMode = true;
+          lastToggleTime = millis();
+          Serial.println("[Cloud] State -> BLINK");
+        }
+      }
+    }
   }
-  blinkMode = true;
-  lastToggleTime = millis();  // reset timer immediately
-  setCORSHeaders();
-  server.send(200, "application/json", buildStatus());
-  Serial.println("[API] Blink started, interval=" + String(blinkInterval) + "ms");
-  logToSupabase("BLINK");
+  http.end();
 }
 
-/** GET /stop — Stop blinking, turn LED OFF */
-void handleStop() {
-  blinkMode = false;
-  applyLED(false);
-  setCORSHeaders();
-  server.send(200, "application/json", buildStatus());
-  Serial.println("[API] Blink stopped");
-  logToSupabase("STOP");
-}
-
-/** GET /set-delay?value=200 — Set extra delay between blink toggles */
-void handleSetDelay() {
-  if (server.hasArg("value")) {
-    long val = server.arg("value").toInt();
-    if (val >= 0) delayValue = (unsigned long)val;
-  }
-  setCORSHeaders();
-  server.send(200, "application/json", buildStatus());
-  Serial.println("[API] Delay set to " + String(delayValue) + "ms");
-  logToSupabase("DELAY");
-}
-
-/** Catch-all 404 */
-void handleNotFound() {
-  setCORSHeaders();
-  server.send(404, "application/json", "{\"error\":\"Endpoint not found\"}");
-}
+// Removed local WebServer routes
 
 // ─────────────────────────────────────────────────────
 //  SETUP
@@ -192,7 +142,14 @@ void setup() {
 
   // Configure LED pin
   pinMode(LED_PIN, OUTPUT);
-  digitalWrite(LED_PIN, LOW);
+  
+  // Power-On Self-Test (POST): Flash 3 times
+  Serial.println("[System] Running LED self-test...");
+  for (int i = 0; i < 3; i++) {
+    applyLED(true);  delay(100);
+    applyLED(false); delay(100);
+  }
+  Serial.println("[System] Self-test complete.");
 
   // Connect to Wi-Fi
   Serial.print("[WiFi] Connecting to: ");
@@ -214,30 +171,9 @@ void setup() {
     Serial.println("\n[WiFi] Connection FAILED. Check credentials.");
   }
 
-  // Register routes
-  server.on("/on",        HTTP_GET,     handleOn);
-  server.on("/off",       HTTP_GET,     handleOff);
-  server.on("/toggle",    HTTP_GET,     handleToggle);
-  server.on("/status",    HTTP_GET,     handleStatus);
-  server.on("/blink",     HTTP_GET,     handleBlink);
-  server.on("/stop",      HTTP_GET,     handleStop);
-  server.on("/set-delay", HTTP_GET,     handleSetDelay);
-
-  // CORS preflight for all routes
-  server.on("/on",        HTTP_OPTIONS, handleOptions);
-  server.on("/off",       HTTP_OPTIONS, handleOptions);
-  server.on("/toggle",    HTTP_OPTIONS, handleOptions);
-  server.on("/status",    HTTP_OPTIONS, handleOptions);
-  server.on("/blink",     HTTP_OPTIONS, handleOptions);
-  server.on("/stop",      HTTP_OPTIONS, handleOptions);
-  server.on("/set-delay", HTTP_OPTIONS, handleOptions);
-
-  server.onNotFound(handleNotFound);
-  server.begin();
-
-  Serial.println("[Server] HTTP server started on port 80");
+  Serial.println("[Cloud] Initialized — Listening to Supabase...");
   Serial.println("----------------------------------------");
-  Serial.println("  Dashboard ready — enter IP above");
+  Serial.println("  Cloud Link ready — using database relay");
   Serial.println("========================================\n");
 }
 
@@ -245,17 +181,21 @@ void setup() {
 //  LOOP — Non-blocking blink via millis()
 // ─────────────────────────────────────────────────────
 void loop() {
-  server.handleClient();
+  // 1. Sync with Cloud State (Poll)
+  unsigned long now = millis();
+  if (now - lastPollTime >= POLL_INTERVAL) {
+    lastPollTime = now;
+    syncWithSupabase();
+  }
 
-  // Non-blocking blink logic
+  // 2. Local Blink Logic (Immediate)
   if (blinkMode) {
-    unsigned long now = millis();
     unsigned long period = blinkInterval + delayValue;
-    if (period < 1) period = 1;  // safety guard
+    if (period < 1) period = 1;
 
     if (now - lastToggleTime >= period) {
       lastToggleTime = now;
-      applyLED(!ledState);  // toggle
+      applyLED(!ledState);
     }
   }
 }

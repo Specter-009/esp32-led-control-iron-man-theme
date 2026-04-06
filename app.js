@@ -76,50 +76,65 @@ function showToast(msg, type = '') {
 //  4. ESP32 API CALLS
 // ─────────────────────────────────────────────────────
 
-function espUrl(path) {
-  return `http://${state.espIp}${path}`;
-}
-
-async function espFetch(path) {
-  if (!state.espIp) throw new Error('ESP32 not connected');
-  const res = await fetch(espUrl(path), { signal: AbortSignal.timeout(4000) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
-}
-
 async function autoConnectEsp() {
+  // In Cloud mode, we just check Supabase
   try {
-    const data = await espFetch('/status');
-    state.espConnected = true;
+    const res = await fetch(`${state.supabaseUrl}/rest/v1/control_state?id=eq.1`, {
+      headers: {
+        'apikey': state.supabaseKey,
+        'Authorization': `Bearer ${state.supabaseKey}`,
+      }
+    });
+    if (!res.ok) throw new Error('Cloud unreachable');
+    const [data] = await res.json();
+    
+    state.dbConnected = true;
+    state.espConnected = true; // Assume ESP is listening if DB is up
     state.ledState = data.state === 'ON';
-    state.blinkActive = data.blink === true;
+    state.blinkActive = data.state === 'BLINK';
+    
     updateLedUI();
     setConnectionStatus(true);
-    showToast(`ESP32 connected`, 'success');
+    showToast(`Cloud Link Active`, 'success');
   } catch (e) {
-    state.espConnected = false;
+    state.dbConnected = false;
     setConnectionStatus(false);
   }
 }
 
-// Generic action helper - non-blocking
+// Generic action helper — Updates Supabase instead of local IP
 async function applyAction(path, action, overrideState) {
-  // Optimistic UI & state update
   Object.assign(state, overrideState);
   updateLedUI();
   
-  // Log to Supabase immediately
-  const interval = action === 'BLINK' ? (parseInt(els.blinkInterval.value) || 500) : null;
-  const delay = action === 'DELAY' ? (parseInt(els.delayValue.value) || 0) : null;
+  const interval = action === 'BLINK' ? (parseInt(els.blinkInterval.value) || 500) : 500;
+  const delay = action === 'DELAY' ? (parseInt(els.delayValue.value) || 0) : 0;
+  
+  // Log locally
   addLog(action, interval, delay);
 
-  // Attempt ESP send if IP exists, suppress errors
-  if (state.espIp) {
-    espFetch(path).then(data => {
-      setConnectionStatus(true);
-    }).catch(() => {
-      setConnectionStatus(false);
+  // Update Supabase "control_state" (id=1)
+  try {
+    await fetch(`${state.supabaseUrl}/rest/v1/control_state?id=eq.1`, {
+      method: 'PATCH',
+      headers: {
+        'apikey': state.supabaseKey,
+        'Authorization': `Bearer ${state.supabaseKey}`,
+        'Content-Type': 'application/json',
+        'Prefer': 'return=minimal',
+      },
+      body: JSON.stringify({
+        state: action,
+        interval: interval,
+        delay: delay,
+        updated_at: new Date().toISOString()
+      }),
     });
+    setConnectionStatus(true);
+  } catch (e) {
+    console.error('[Cloud] Update failed:', e);
+    setConnectionStatus(false);
+    showToast('Cloud Update Failed', 'error');
   }
 }
 
@@ -155,10 +170,10 @@ function setConnectionStatus(connected) {
   state.espConnected = connected;
   if (connected) {
     els.statusBadge.className = 'status-badge connected';
-    els.statusLabel.textContent = 'ONLINE';
+    els.statusLabel.textContent = 'CLOUD LINKED';
   } else {
     els.statusBadge.className = 'status-badge';
-    els.statusLabel.textContent = 'OFFLINE';
+    els.statusLabel.textContent = 'LINK ERROR';
   }
 }
 
@@ -248,13 +263,14 @@ async function insertLog(entry) {
 //  8. LOG MANAGEMENT
 // ─────────────────────────────────────────────────────
 
-function addLog(action, interval = null, delay = null) {
+function addLog(action, interval = null, delay = null, details = '') {
   const entry = {
     timestamp: new Date(),
     action,
     ledState: state.ledState ? 'ON' : 'OFF',
     interval,
     delay,
+    details
   };
 
   state.logs.unshift(entry);              // latest first
@@ -303,6 +319,7 @@ function formatTime(date) {
 
 function actionClass(action) {
   const a = action.toUpperCase();
+  if (a.includes('ERROR') || a.includes('FAIL')) return 'action-stop'; 
   if (a.startsWith('ON')) return 'action-on';
   if (a.startsWith('OFF')) return 'action-off';
   if (a.startsWith('BLINK')) return 'action-blink';
@@ -460,15 +477,23 @@ document.addEventListener('DOMContentLoaded', () => {
   autoConnectEsp();
   autoConnectDB();
 
-  // Periodic status sync every 8s when connected
+  // Periodic status sync every 10s via Supabase
   setInterval(async () => {
-    if (!state.espIp) return;
     try {
-      const data = await espFetch('/status');
+      const res = await fetch(`${state.supabaseUrl}/rest/v1/control_state?id=eq.1`, {
+        headers: {
+          'apikey': state.supabaseKey,
+          'Authorization': `Bearer ${state.supabaseKey}`,
+        }
+      });
+      const [data] = await res.json();
+      
       const prevLed = state.ledState;
       const prevBlink = state.blinkActive;
+      
       state.ledState = data.state === 'ON';
-      state.blinkActive = data.blink === true;
+      state.blinkActive = data.state === 'BLINK';
+      
       if (prevLed !== state.ledState || prevBlink !== state.blinkActive) {
         updateLedUI();
       }
@@ -476,5 +501,5 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch {
       setConnectionStatus(false);
     }
-  }, 8000);
+  }, 10000);
 });
